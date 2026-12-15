@@ -1,0 +1,85 @@
+services:
+  broker:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - lab4_broker_data:/data
+    networks:
+      - lab4_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  manager:
+    build:
+      context: ./manager
+    image: lab4-manager:1.0
+    ports:
+      - "${MANAGER_PORT:-8080}:8080"
+    environment:
+      BROKER_HOST: broker
+      BROKER_PORT: "6379"
+      MANAGER_PORT: "8080"
+      MAX_RECENT_NOTIFICATIONS: "200"
+    depends_on:
+      broker:
+        condition: service_healthy
+    networks:
+      - lab4_net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  worker:
+    build:
+      context: ./worker
+    image: lab4-worker:1.0
+    environment:
+      BROKER_HOST: broker
+      BROKER_PORT: "6379"
+      HEARTBEAT_INTERVAL: "3"
+      HEARTBEAT_TTL: "10"
+      SEND_DELAY_MS: "150"
+    depends_on:
+      broker:
+        condition: service_healthy
+    networks:
+      - lab4_net
+    restart: unless-stopped
+    deploy:
+      replicas: ${WORKER_REPLICAS:-3}
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+networks:
+  lab4_net:
+    driver: bridge
+
+volumes:
+  lab4_broker_data:
